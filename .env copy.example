@@ -5,3 +5,6 @@ VITE_INVENTORY_API_URL= https://makrine-sales-backend-575085685397.us-central1.r
 # Existing inquiry endpoint (optional; defaults to /api/inquiry).
 VITE_INQUIRY_API_URL=
 
+# Footer contact endpoint and public Cloudflare widget key. API secrets stay on the server.
+VITE_CONTACT_API_URL=
+VITE_TURNSTILE_SITE_KEY=

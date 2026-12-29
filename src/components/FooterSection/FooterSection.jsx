@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import logoImg from '../../assets/icon.png'
 import InquiryPopup from '../inquiry/InquiryPopup.jsx'
+import { useFormProtection } from '../inquiry/useFormProtection.jsx'
 import './FooterSection.css'
 
 const CONTACT_API_ENDPOINT = import.meta.env.VITE_CONTACT_API_URL || ''
 
 function FooterSection() {
+  const protection = useFormProtection('contact')
   const [submitting, setSubmitting] = useState(false)
   const [submitResult, setSubmitResult] = useState({
     open: false,
@@ -38,8 +40,9 @@ function FooterSection() {
     }
   }, [closeResultModal, submitResult.open])
 
-  const handleSubmit = useCallback(async (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
+    if (submitting || !protection.ready) return
     if (!CONTACT_API_ENDPOINT) {
       setSubmitResult({
         open: true,
@@ -52,6 +55,7 @@ function FooterSection() {
     const formElement = event.currentTarget
     const formData = new FormData(formElement)
     const payload = {
+      ...protection.getFields(),
       firstName: String(formData.get('firstName') || '').trim(),
       lastName: String(formData.get('lastName') || '').trim(),
       email: String(formData.get('email') || '').trim(),
@@ -105,9 +109,10 @@ function FooterSection() {
         })
       }
     } finally {
+      protection.reset()
       setSubmitting(false)
     }
-  }, [])
+  }
 
   return (
     <footer className="footer-section" id="contact">
@@ -298,7 +303,8 @@ function FooterSection() {
               />
               <span>Yes, subscribe me to your newsletter.</span>
             </label>
-            <button className="footer-section__submit" type="submit" disabled={submitting}>
+            {protection.fields}
+            <button className="footer-section__submit" type="submit" disabled={submitting || !protection.ready}>
               {submitButtonLabel}
             </button>
           </form>

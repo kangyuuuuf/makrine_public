@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Local documents and generated output
+/tmp/
+/output/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { Resend } from 'resend'
+import { protectForm } from '../lib/form-protection.js'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const REQUIRED_FIELDS = ['companyName', 'customerType', 'email', 'firstName', 'lastName']
@@ -78,10 +79,11 @@ function escapeHtml(value) {
 function validatePayload(payload) {
   if (!payload || typeof payload !== 'object') return 'Invalid request payload.'
   for (const key of REQUIRED_FIELDS) {
-    if (!String(payload[key] ?? '').trim()) return `Field "${key}" is required.`
+    if (typeof payload[key] !== 'string' || !payload[key].trim()) return `Field "${key}" is required.`
   }
+  if (payload.message != null && typeof payload.message !== 'string') return 'Invalid message.'
   if (!EMAIL_RE.test(String(payload.email).trim())) return 'A valid email is required.'
-  if (!CUSTOMER_TYPE_LABEL[payload.customerType]) return 'Invalid customer type.'
+  if (!Object.hasOwn(CUSTOMER_TYPE_LABEL, payload.customerType)) return 'Invalid customer type.'
   return ''
 }
 
@@ -138,20 +140,25 @@ export default async function handler(req, res) {
   const validationMessage = validatePayload(payload)
   if (validationMessage) return json(res, 400, { message: validationMessage })
 
+  const guard = await protectForm(req, 'contact', payload)
+  if (guard.status) {
+    if (guard.retryAfter) res.setHeader('Retry-After', String(guard.retryAfter))
+    return json(res, guard.status, { message: guard.message })
+  }
+
   try {
     const resend = new Resend(apiKey)
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
       from: fromEmail,
       to: [toEmail],
       replyTo: String(payload.email).trim(),
       subject: `[Website] New message from ${String(payload.companyName).trim()}`,
       html: buildEmailHtml(payload),
     })
+    if (error) throw new Error('Message delivery failed.')
     return json(res, 200, { ok: true })
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : ''
-    return json(res, 500, {
-      message: detail ? `Email delivery failed: ${detail}` : 'Email delivery failed.',
-    })
+  } catch {
+    await guard.release()
+    return json(res, 502, { message: 'Message delivery failed. Please try again.' })
   }
 }

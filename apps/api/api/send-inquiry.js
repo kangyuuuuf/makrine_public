@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { Resend } from 'resend'
+import { protectForm } from '../lib/form-protection.js'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const REQUIRED_FIELDS = ['companyName', 'email', 'firstName', 'lastName', 'inquiryType', 'productName']
@@ -76,10 +77,11 @@ function escapeHtml(value) {
 function validatePayload(payload) {
   if (!payload || typeof payload !== 'object') return 'Invalid request payload.'
   for (const key of REQUIRED_FIELDS) {
-    if (!String(payload[key] ?? '').trim()) return `Field "${key}" is required.`
+    if (typeof payload[key] !== 'string' || !payload[key].trim()) return `Field "${key}" is required.`
   }
+  if (payload.message != null && typeof payload.message !== 'string') return 'Invalid message.'
   if (!EMAIL_RE.test(String(payload.email).trim())) return 'A valid email is required.'
-  if (!INQUIRY_TYPE_LABEL[payload.inquiryType]) return 'Invalid inquiry type.'
+  if (!Object.hasOwn(INQUIRY_TYPE_LABEL, payload.inquiryType)) return 'Invalid inquiry type.'
   return ''
 }
 
@@ -167,36 +169,39 @@ export default async function handler(req, res) {
   const validationMessage = validatePayload(payload)
   if (validationMessage) return json(res, 400, { message: validationMessage })
 
-  let inquiryId = ''
-  try {
-    inquiryId = generateInquiryId()
-    const resend = new Resend(apiKey)
+  const guard = await protectForm(req, 'inquiry', payload)
+  if (guard.status) {
+    if (guard.retryAfter) res.setHeader('Retry-After', String(guard.retryAfter))
+    return json(res, guard.status, { message: guard.message })
+  }
 
-    await Promise.all([
-      resend.emails.send({
+  const inquiryId = generateInquiryId()
+  try {
+    const resend = new Resend(apiKey)
+    const { error } = await resend.emails.send({
+      from: fromEmail,
+      to: [toEmail],
+      replyTo: payload.email.trim(),
+      subject: `[Inquiry] ${inquiryId} - ${payload.productName.trim()}`,
+      html: buildInternalEmailHtml(payload, inquiryId),
+    })
+    if (error) throw new Error('Inquiry delivery failed.')
+
+    // Once sales has the inquiry, a receipt failure must not trigger a duplicate.
+    try {
+      const receipt = await resend.emails.send({
         from: fromEmail,
-        to: [toEmail],
-        replyTo: String(payload.email).trim(),
-        subject: `[Inquiry] ${inquiryId} - ${String(payload.productName).trim()}`,
-        html: buildInternalEmailHtml(payload, inquiryId),
-      }),
-      resend.emails.send({
-        from: fromEmail,
-        to: [String(payload.email).trim()],
+        to: [payload.email.trim()],
         subject: `We received your inquiry - ${inquiryId}`,
         html: buildCustomerEmailHtml(payload, inquiryId),
-      }),
-    ])
-
+      })
+      if (receipt.error) throw new Error('Receipt delivery failed.')
+    } catch {
+      console.error('Failed to send inquiry receipt.', { inquiryId })
+    }
     return json(res, 200, { ok: true, inquiryId })
-  } catch (error) {
-    console.error('Failed to deliver inquiry emails.', {
-      inquiryId,
-      message: error instanceof Error ? error.message : String(error),
-    })
-    const detail = error instanceof Error ? error.message : ''
-    return json(res, 500, {
-      message: detail ? `Email delivery failed: ${detail}` : 'Email delivery failed.',
-    })
+  } catch {
+    await guard.release()
+    return json(res, 502, { message: 'Inquiry delivery failed. Please try again.' })
   }
 }

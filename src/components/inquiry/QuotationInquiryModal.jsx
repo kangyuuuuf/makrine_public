@@ -1,5 +1,6 @@
 import { CheckCircleIcon, LockClosedIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { useEffect, useMemo, useState } from 'react'
+import { useFormProtection } from './useFormProtection.jsx'
 import InquiryPopup from './InquiryPopup.jsx'
 
 const INQUIRY_TYPE_OPTIONS = [
@@ -44,6 +45,8 @@ function buildValidationErrors(form, productName) {
  *  inquiryType: 'quotation' | 'product_info'
  *  productName: string
  *  productId?: string
+ *  websiteUrl: string
+ *  'cf-turnstile-response': string
  *  message?: string
  * }) => Promise<{ inquiryId?: string } | void> | { inquiryId?: string } | void} [props.onSubmit]
  */
@@ -54,6 +57,7 @@ export default function QuotationInquiryModal({
   onClose,
   onSubmit,
 }) {
+  const protection = useFormProtection('inquiry')
   const [form, setForm] = useState(INITIAL_FORM)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
@@ -114,6 +118,7 @@ export default function QuotationInquiryModal({
 
   const handleSubmit = async (event) => {
     event.preventDefault()
+    if (submitting || !protection.ready) return
     const nextErrors = buildValidationErrors(form, productName)
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
@@ -122,6 +127,7 @@ export default function QuotationInquiryModal({
     setSubmitError('')
     try {
       const result = await onSubmit?.({
+        ...protection.getFields(),
         companyName: form.companyName.trim(),
         email: form.email.trim(),
         firstName: form.firstName.trim(),
@@ -141,6 +147,7 @@ export default function QuotationInquiryModal({
         setSubmitError(fallbackMessage)
       }
     } finally {
+      protection.reset()
       setSubmitting(false)
     }
   }
@@ -189,7 +196,7 @@ export default function QuotationInquiryModal({
           </div>
         </div>
       ) : (
-        <form className="px-4 pb-5 pt-6 sm:px-8 sm:pb-7" onSubmit={handleSubmit} noValidate>
+        <form className="max-h-[90dvh] overflow-y-auto px-4 pb-5 pt-6 sm:px-8 sm:pb-7" onSubmit={handleSubmit} noValidate>
                   <div className="mb-6 pr-8">
                     <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
                       Makrine Sales Team
@@ -320,6 +327,7 @@ export default function QuotationInquiryModal({
                     </label>
                   </div>
 
+                  {protection.fields}
                   <div className="mt-6 flex flex-col-reverse gap-2.5 border-t border-[var(--border)] pt-5 sm:flex-row sm:items-center sm:justify-end">
                     {submitError ? (
                       <p className="text-sm font-medium text-red-600 sm:mr-auto">{submitError}</p>
@@ -334,7 +342,7 @@ export default function QuotationInquiryModal({
                     </button>
                     <button
                       type="submit"
-                      disabled={!isFormValid || submitting}
+                      disabled={!isFormValid || submitting || !protection.ready}
                       className="inline-flex items-center justify-center rounded-lg bg-[var(--color-primary-600)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--color-primary-700)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed disabled:bg-[var(--color-primary-300)]"
                     >
                       {submitting ? 'Sending...' : 'Send Inquiry'}
